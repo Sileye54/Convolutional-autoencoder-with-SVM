@@ -100,12 +100,11 @@ total_training_ds_size = 2400  # total 2400 (1200 vaches + 1200 éléphants)
 validation_split_ratio = 0.2
 
 # Configuration des images
-# Choix de 64x64 : les images originales sont de tailles variées (~300x200).
-# 64x64 offre un bon compromis entre la préservation des détails visuels
-# (formes des animaux, textures) et la complexité du modèle.
-# Une taille plus petite (32x32) perdrait trop de détails, une taille plus grande
-# (128x128) augmenterait considérablement le temps d'entrainement sans gain significatif.
-image_scale = 64  # la taille des images (redimensionnées à 64x64)
+# La moyenne des dimensions des images originales est ~291 pixels.
+# 256x256 (puissance de 2 la plus proche) préserve bien les détails visuels
+# (formes des animaux, textures) tout en restant compatible avec l'architecture
+# de l'autoencodeur (divisions successives par 2 via MaxPooling).
+image_scale = 256  # la taille des images (redimensionnées à 256x256)
 
 # 3 canaux car les images sont en couleur (RGB)
 # Contrairement à MNIST qui est en niveaux de gris (1 canal),
@@ -147,7 +146,7 @@ def encoder(input):
     # ReLU : fonction d'activation non-linéaire, préférée à sigmoid dans les couches internes
     # car elle évite le problème de gradient qui disparaît (vanishing gradient)
     x = Activation('relu')(x)
-    # MaxPooling2D : réduit la taille spatiale de moitié (64x64 → 32x32)
+    # MaxPooling2D : réduit la taille spatiale de moitié (256x256 → 128x128)
     # Permet de réduire le nombre de paramètres et d'introduire une invariance aux translations
     x = MaxPooling2D((2, 2), padding='same')(x)
 
@@ -156,7 +155,7 @@ def encoder(input):
     x = Conv2D(64, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Réduction : 32x32 → 16x16
+    # Réduction : 128x128 → 64x64
     x = MaxPooling2D((2, 2), padding='same')(x)
 
     # --- Bloc 3 : Extraction des caractéristiques de haut niveau (structures complexes, silhouettes) ---
@@ -164,8 +163,8 @@ def encoder(input):
     x = Conv2D(128, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Réduction : 16x16 → 8x8
-    # L'embedding final a une dimension de 8x8x128 = 8192
+    # Réduction : 64x64 → 32x32
+    # L'embedding final a une dimension de 32x32x128 = 131072
     encoded = MaxPooling2D((2, 2), padding='same')(x)
 
     # Dropout : désactive aléatoirement 25% des neurones pendant l'entrainement
@@ -182,12 +181,12 @@ def decoder(encoded):
     # Le décodeur est le miroir de l'encodeur :
     # il augmente progressivement la taille spatiale et réduit le nombre de filtres
 
-    # --- Bloc 1 : Début de la reconstruction à partir de l'embedding (8x8x128) ---
+    # --- Bloc 1 : Début de la reconstruction à partir de l'embedding (32x32x128) ---
     # 128 filtres pour traiter la représentation compressée
     x = Conv2D(128, (3, 3), padding='same')(encoded)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # UpSampling2D : double la taille spatiale (8x8 → 16x16)
+    # UpSampling2D : double la taille spatiale (32x32 → 64x64)
     # Alternative à Conv2DTranspose, plus simple et sans artefacts en damier
     x = UpSampling2D((2, 2))(x)
 
@@ -196,7 +195,7 @@ def decoder(encoded):
     x = Conv2D(64, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Augmentation : 16x16 → 32x32
+    # Augmentation : 64x64 → 128x128
     x = UpSampling2D((2, 2))(x)
 
     # --- Bloc 3 : Reconstruction des détails fins ---
@@ -204,7 +203,7 @@ def decoder(encoded):
     x = Conv2D(32, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Augmentation : 32x32 → 64x64 (taille originale)
+    # Augmentation : 128x128 → 256x256 (taille originale)
     x = UpSampling2D((2, 2))(x)
 
     # --- Couche de sortie ---
@@ -242,9 +241,20 @@ model.compile(loss='mse', optimizer='adam', metrics=['mse'])
 # - rescale=1./255 : normalise les pixels entre 0 et 1 (requis pour le sigmoid de sortie)
 # - validation_split=0.2 : réserve 20% des images pour la validation (480 images)
 #   Cela permet de surveiller le surapprentissage sans dossier de validation séparé
+# Augmentation de données : ces transformations augmentent artificiellement
+# la diversité du jeu d'entrainement pour améliorer la généralisation du modèle.
+# - rotation_range=20 : rotation aléatoire de ±20°, simule des orientations variées
+# - horizontal_flip=True : miroir horizontal, les animaux peuvent être vus des deux côtés
+# - width/height_shift_range=0.1 : décalage spatial de ±10%, rend le modèle invariant à la position
+# - zoom_range=0.1 : zoom aléatoire de ±10%, simule des distances variées
 training_data_generator = ImageDataGenerator(
     rescale=1. / 255,
-    validation_split=validation_split_ratio
+    validation_split=validation_split_ratio,
+    rotation_range=20,
+    horizontal_flip=True,
+    width_shift_range=0.1,
+    height_shift_range=0.1,
+    zoom_range=0.1
 )
 
 # training_generator: indique la méthode de chargement des données d'entrainement
