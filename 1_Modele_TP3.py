@@ -27,11 +27,6 @@ from tensorflow.keras.preprocessing.image import ImageDataGenerator
 # Le Model à compiler
 from keras.models import Model
 
-# Le type d'optimisateur utilisé dans notre modèle (RMSprop, adam, sgd, adaboost ...)
-# L'optimisateur ajuste les poids de notre modèle par descente du gradient
-# Chaque optimisateur a ses propres paramètres
-# Note: Il faut tester plusieurs et ajuster les paramètres afin d'avoir les meilleurs résultats
-
 from tensorflow.keras.optimizers import Adam
 
 # Les types des couches utlilisées dans notre modèle
@@ -39,7 +34,7 @@ from keras.layers import Conv2D, MaxPooling2D, Input, BatchNormalization, UpSamp
     Dense
 
 # Des outils pour suivre et gérer l'entrainement de notre modèle
-from keras.callbacks import CSVLogger, ModelCheckpoint, EarlyStopping
+from keras.callbacks import CSVLogger, ModelCheckpoint, EarlyStopping, ReduceLROnPlateau
 
 # Configuration du GPU
 import tensorflow as tf
@@ -94,29 +89,21 @@ trainPath = mainDataPath + "entrainement"
 model_path = "Model.keras"
 
 # Le nombre total d'images d'entrainement (avant le split)
-total_training_ds_size = 2400  # total 2400 (1200 vaches + 1200 éléphants)
+total_training_ds_size = 2400  
 
 # Proportion pour la validation (20% des données d'entrainement)
 validation_split_ratio = 0.2
 
-# Configuration des images
-# La moyenne des dimensions des images originales est ~291 pixels.
-# 256x256 (puissance de 2 la plus proche) préserve bien les détails visuels
-# (formes des animaux, textures) tout en restant compatible avec l'architecture
-# de l'autoencodeur (divisions successives par 2 via MaxPooling).
 image_scale = 256  # la taille des images (redimensionnées à 256x256)
 
 # 3 canaux car les images sont en couleur (RGB)
-# Contrairement à MNIST qui est en niveaux de gris (1 canal),
-# les photos de vaches et éléphants nécessitent les 3 canaux RGB
-# pour capturer les informations de couleur (brun des vaches, gris des éléphants, etc.)
 image_channels = 3
-images_color_mode = "rgb"  # rgb pour les images en couleurs
+images_color_mode = "rgb"  
 image_shape = (image_scale, image_scale, image_channels)
 
 # Configuration des paramètres d'entrainement
-fit_batch_size = 32  # Batch de 32 : standard pour les réseaux convolutifs, bon équilibre bruit/convergence
-fit_epochs = 100  # Nombre maximal d'époques (EarlyStopping arrêtera avant si nécessaire)
+fit_batch_size = 32 
+fit_epochs = 100 
 
 # ==========================================
 # ==================MODÈLE==================
@@ -137,82 +124,44 @@ input_layer = Input(shape=image_shape)
 
 # Partie d'encodage (qui extrait les features des images et les encode)
 def encoder(input):
-    # --- Bloc 1 : Extraction des caractéristiques de bas niveau (bords, textures) ---
-    # Conv2D(32, (3,3)) : 32 filtres de taille 3x3, padding 'same' pour conserver les dimensions
     x = Conv2D(32, (3, 3), padding='same')(input)
-    # BatchNormalization : normalise les activations pour stabiliser et accélérer l'entrainement
-    # Réduit le problème du "internal covariate shift"
     x = BatchNormalization()(x)
-    # ReLU : fonction d'activation non-linéaire, préférée à sigmoid dans les couches internes
-    # car elle évite le problème de gradient qui disparaît (vanishing gradient)
     x = Activation('relu')(x)
-    # MaxPooling2D : réduit la taille spatiale de moitié (256x256 → 128x128)
-    # Permet de réduire le nombre de paramètres et d'introduire une invariance aux translations
     x = MaxPooling2D((2, 2), padding='same')(x)
 
-    # --- Bloc 2 : Extraction des caractéristiques de niveau intermédiaire (formes, motifs) ---
-    # On double le nombre de filtres (64) pour capturer des motifs plus complexes
     x = Conv2D(64, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Réduction : 128x128 → 64x64
     x = MaxPooling2D((2, 2), padding='same')(x)
 
-    # --- Bloc 3 : Extraction des caractéristiques de haut niveau (structures complexes, silhouettes) ---
-    # 128 filtres pour capturer des représentations abstraites des animaux
     x = Conv2D(128, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Réduction : 64x64 → 32x32
-    # L'embedding final a une dimension de 32x32x128 = 131072
     encoded = MaxPooling2D((2, 2), padding='same')(x)
 
-    # Dropout : désactive aléatoirement 25% des neurones pendant l'entrainement
-    # Cela force le réseau à apprendre des représentations plus robustes
-    # et réduit le surapprentissage (overfitting)
     encoded = Dropout(0.25)(encoded)
 
-    # encoded : La sortie de l'encodeur constitue l'embedding (les descripteurs extraits)
     return encoded
 
 
 # Partie de décodage (qui reconstruit les images à partir de leur embedding ou la sortie de l'encodeur)
 def decoder(encoded):
-    # Le décodeur est le miroir de l'encodeur :
-    # il augmente progressivement la taille spatiale et réduit le nombre de filtres
-
-    # --- Bloc 1 : Début de la reconstruction à partir de l'embedding (32x32x128) ---
-    # 128 filtres pour traiter la représentation compressée
     x = Conv2D(128, (3, 3), padding='same')(encoded)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # UpSampling2D : double la taille spatiale (32x32 → 64x64)
-    # Alternative à Conv2DTranspose, plus simple et sans artefacts en damier
     x = UpSampling2D((2, 2))(x)
 
-    # --- Bloc 2 : Reconstruction des détails de niveau intermédiaire ---
-    # On réduit à 64 filtres (symétrique à l'encodeur)
     x = Conv2D(64, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Augmentation : 64x64 → 128x128
     x = UpSampling2D((2, 2))(x)
 
-    # --- Bloc 3 : Reconstruction des détails fins ---
-    # 32 filtres pour les caractéristiques de bas niveau
     x = Conv2D(32, (3, 3), padding='same')(x)
     x = BatchNormalization()(x)
     x = Activation('relu')(x)
-    # Augmentation : 128x128 → 256x256 (taille originale)
     x = UpSampling2D((2, 2))(x)
 
-    # --- Couche de sortie ---
-    # La dernière couche doit avoir exactement 3 filtres (image_channels = 3 pour RGB)
-    # pour reconstruire les 3 canaux de couleur de l'image d'entrée
     x = Conv2D(image_channels, (3, 3), padding='same')(x)
-
-    # Sigmoid : la sortie est entre 0 et 1, car les pixels sont normalisés dans cet intervalle
-    # L'autoencodeur prédit la valeur de chaque pixel pour chaque canal RGB
     decoded = Activation('sigmoid')(x)
     return decoded
 
@@ -221,16 +170,8 @@ def decoder(encoded):
 # La sortie de l'encodeur sert comme entrée à la partie décodeur
 model = Model(input_layer, decoder(encoder(input_layer)))
 
-# Affichage des paramétres du modèle
-# Cette commande affiche un tableau avec les détails du modèle
-# (nombre de couches et de paramétres ...)
-model.summary()
 
 # Compilation du modèle :
-# loss: On définit la fonction de perte (généralement on utilise le MSE pour les autoencodeurs standards)
-# optimizer: L'optimisateur utilisé avec ses paramétres (Exemple : optimizer=adam(learning_rate=0.001) )
-# metrics: La valeur à afficher durant l'entrainement, metrics=['mse']
-# On suit le loss (ou la difference) de l'autoencodeur entre les images d'entrée et les images de sortie
 model.compile(loss='mse', optimizer='adam', metrics=['mse'])
 
 # ==========================================
@@ -239,14 +180,13 @@ model.compile(loss='mse', optimizer='adam', metrics=['mse'])
 
 # training_data_generator: charge les données d'entrainement en mémoire
 # - rescale=1./255 : normalise les pixels entre 0 et 1 (requis pour le sigmoid de sortie)
-# - validation_split=0.2 : réserve 20% des images pour la validation (480 images)
-#   Cela permet de surveiller le surapprentissage sans dossier de validation séparé
+# - validation_split=0.2 : réserve 20% des images pour la validation``
 # Augmentation de données : ces transformations augmentent artificiellement
 # la diversité du jeu d'entrainement pour améliorer la généralisation du modèle.
-# - rotation_range=20 : rotation aléatoire de ±20°, simule des orientations variées
-# - horizontal_flip=True : miroir horizontal, les animaux peuvent être vus des deux côtés
-# - width/height_shift_range=0.1 : décalage spatial de ±10%, rend le modèle invariant à la position
-# - zoom_range=0.1 : zoom aléatoire de ±10%, simule des distances variées
+# - rotation_range=20 : rotation aléatoire de ±20°
+# - horizontal_flip=True : miroir horizontal
+# - width/height_shift_range=0.1 : décalage spatial de ±10%
+# - zoom_range=0.1 : zoom aléatoire de ±10%
 training_data_generator = ImageDataGenerator(
     rescale=1. / 255,
     validation_split=validation_split_ratio,
@@ -261,7 +201,7 @@ training_data_generator = ImageDataGenerator(
 training_generator = training_data_generator.flow_from_directory(
     trainPath,                              # Dossier des images d'entrainement
     color_mode=images_color_mode,           # RGB pour les images couleur
-    target_size=(image_scale, image_scale),  # Redimensionnement à 64x64
+    target_size=(image_scale, image_scale),  # Redimensionnement à 256x256
     batch_size=fit_batch_size,              # Taille du batch
     class_mode="input",                     # Mode autoencodeur : la sortie = l'entrée
     subset='training',                      # Utilise 80% pour l'entrainement
@@ -272,7 +212,7 @@ training_generator = training_data_generator.flow_from_directory(
 validation_generator = training_data_generator.flow_from_directory(
     trainPath,                              # Même dossier que l'entrainement
     color_mode=images_color_mode,           # RGB
-    target_size=(image_scale, image_scale),  # 64x64
+    target_size=(image_scale, image_scale),  # 256x256
     batch_size=fit_batch_size,              # Taille du batch
     class_mode="input",                     # Mode autoencodeur
     subset='validation',                    # Utilise 20% pour la validation
@@ -283,29 +223,29 @@ validation_generator = training_data_generator.flow_from_directory(
 # ==============ENTRAINEMENT================
 # ==========================================
 
-# Savegarder le modèle avec le minimum loss sur les données de validation (monitor='val_loss')
-# Note: on sauvegarde le modèle seulement quand le validation loss (la perte) diminue
-# le loss ici est la difference entre les images originales (input) et les images reconstruites (output)
+# Savegarder le modèle avec le minimum loss sur les données de validation
 modelcheckpoint = ModelCheckpoint(filepath=model_path,
                                   monitor='val_loss', verbose=1, save_best_only=True, mode='auto')
 
 # EarlyStopping : arrête l'entrainement si le val_loss ne s'améliore plus
 # pendant 10 époques consécutives (patience=10)
 # restore_best_weights=True : restaure les poids du meilleur modèle à la fin
-# Cela évite le surapprentissage et économise du temps de calcul
 earlystopping = EarlyStopping(monitor='val_loss', patience=10, verbose=1, restore_best_weights=True)
+
+# ReduceLROnPlateau : réduit le learning rate d'un facteur 0.5 si le val_loss
+# ne s'améliore plus pendant 5 époques consécutives (patience=5)
+# Permet un ajustement plus fin des poids avant que l'EarlyStopping n'arrête l'entrainement
+reduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.5, patience=5, min_lr=1e-6, verbose=1)
 
 # Enregistrement du temps de début
 start_time = time.time()
 
 # Entrainement du modèle avec les générateurs
-# On utilise fit() avec les générateurs au lieu de données chargées entièrement en mémoire
-# car les images sont plus grandes (64x64x3) et plus nombreuses (2400)
 autoencoder = model.fit(
     training_generator,                    # Données d'entrainement
     epochs=fit_epochs,                     # Nombre maximal d'époques
     verbose=1,                             # Affiche les détails d'entrainement
-    callbacks=[modelcheckpoint, earlystopping],  # Sauvegarde du meilleur modèle + arrêt précoce
+    callbacks=[modelcheckpoint, earlystopping, reduce_lr],
     validation_data=validation_generator   # Données de validation
 )
 
@@ -324,9 +264,7 @@ execution_time = end_time - start_time
 # 4) Afficher le temps d'execution
 #
 # ***********************************************
-print(f"\n{'='*50}")
-print(f"Temps d'exécution total : {execution_time:.2f} secondes ({execution_time/60:.2f} minutes)")
-print(f"{'='*50}")
+print(f"\nTemps d'exécution total : {execution_time:.2f} secondes ({execution_time/60:.2f} minutes)")
 
 # ***********************************************
 #                    QUESTION
