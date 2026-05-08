@@ -1,25 +1,3 @@
-# **************************************************************************
-# INF7370 Apprentissage automatique 
-# Travail pratique 3
-# ===========================================================================
-
-#===========================================================================
-# Ce modèle est un Autoencodeur Convolutif adapté pour l'ensemble de données vache_elephant.
-# L'ensemble contient des images en couleur (RGB) de deux classes : vaches et éléphants.
-# Les images sont redimensionnées à 64x64 pixels pour un compromis entre
-# la qualité de reconstruction et le temps d'entrainement.
-#
-# Données:
-# ------------------------------------------------
-# entrainement : classe 'vache': 1 200 images | classe 'elephant': 1 200 images
-# (divisé en Training 80% et Validation 20%)
-# test         : classe 'vache':   200 images | classe 'elephant':   200 images
-# ------------------------------------------------
-
-# ==========================================
-# ======CHARGEMENT DES LIBRAIRIES===========
-# ==========================================
-
 # La libraire responsable du chargement des données dans la mémoire
 #from keras.preprocessing.image import ImageDataGenerator
 from tensorflow.keras.preprocessing.image import ImageDataGenerator
@@ -34,7 +12,7 @@ from keras.layers import Conv2D, MaxPooling2D, Input, BatchNormalization, UpSamp
     Dense
 
 # Des outils pour suivre et gérer l'entrainement de notre modèle
-from keras.callbacks import CSVLogger, ModelCheckpoint, EarlyStopping, ReduceLROnPlateau
+from keras.callbacks import CSVLogger, ModelCheckpoint, EarlyStopping
 
 # Configuration du GPU
 import tensorflow as tf
@@ -56,25 +34,6 @@ config = tf.compat.v1.ConfigProto(device_count={'GPU': 2, 'CPU': 4})
 sess = tf.compat.v1.Session(config=config)
 #tf.compat.v1.keras.backend.set_session(sess);
 tf.config.experimental.set_memory_growth(tf.config.list_physical_devices('GPU')[0], True)
-
-
-# ==========================================
-# ================VARIABLES=================
-# ==========================================
-
-# ******************************************************
-#                       QUESTION DU TP
-# ******************************************************
-# 1) Ajuster les variables suivantes selon votre problème:
-# - mainDataPath
-# - training_ds_size
-# - validation_ds_size
-# - image_scale
-# - image_channels
-# - images_color_mode
-# - fit_batch_size
-# - fit_epochs
-# ******************************************************
 
 # Le dossier principal qui contient les données
 mainDataPath = "vache_elephant/"
@@ -105,24 +64,12 @@ image_shape = (image_scale, image_scale, image_channels)
 fit_batch_size = 32 
 fit_epochs = 100 
 
-# ==========================================
-# ==================MODÈLE==================
-# ==========================================
-
-# >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-#                       QUESTIONS DU TP
-# >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-# Ajuster les deux fonctions:
-# 2) encoder
-# 3) decoder
-# >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-
 # Couche d'entrée:
 # Cette couche prend comme paramètre la forme des images (image_shape)
 input_layer = Input(shape=image_shape)
 
 
-# Partie d'encodage (qui extrait les features des images et les encode)
+# Partie d'encodage
 def encoder(input):
     x = Conv2D(32, (3, 3), padding='same')(input)
     x = BatchNormalization()(x)
@@ -144,7 +91,7 @@ def encoder(input):
     return encoded
 
 
-# Partie de décodage (qui reconstruit les images à partir de leur embedding ou la sortie de l'encodeur)
+# Partie de décodage
 def decoder(encoded):
     x = Conv2D(128, (3, 3), padding='same')(encoded)
     x = BatchNormalization()(x)
@@ -208,7 +155,7 @@ training_generator = training_data_generator.flow_from_directory(
     shuffle=True                            # Mélange les données pour un meilleur entrainement
 )
 
-# validation_generator: charge les données de validation (20% = 480 images)
+# validation_generator: charge les données de validation
 validation_generator = training_data_generator.flow_from_directory(
     trainPath,                              # Même dossier que l'entrainement
     color_mode=images_color_mode,           # RGB
@@ -232,11 +179,6 @@ modelcheckpoint = ModelCheckpoint(filepath=model_path,
 # restore_best_weights=True : restaure les poids du meilleur modèle à la fin
 earlystopping = EarlyStopping(monitor='val_loss', patience=10, verbose=1, restore_best_weights=True)
 
-# ReduceLROnPlateau : réduit le learning rate d'un facteur 0.5 si le val_loss
-# ne s'améliore plus pendant 5 époques consécutives (patience=5)
-# Permet un ajustement plus fin des poids avant que l'EarlyStopping n'arrête l'entrainement
-reduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.5, patience=5, min_lr=1e-6, verbose=1)
-
 # Enregistrement du temps de début
 start_time = time.time()
 
@@ -245,7 +187,7 @@ autoencoder = model.fit(
     training_generator,                    # Données d'entrainement
     epochs=fit_epochs,                     # Nombre maximal d'époques
     verbose=1,                             # Affiche les détails d'entrainement
-    callbacks=[modelcheckpoint, earlystopping, reduce_lr],
+    callbacks=[modelcheckpoint, earlystopping],  # Sauvegarde du meilleur modèle + arrêt précoce
     validation_data=validation_generator   # Données de validation
 )
 
@@ -253,27 +195,13 @@ autoencoder = model.fit(
 end_time = time.time()
 execution_time = end_time - start_time
 
-# ==========================================
 # ========AFFICHAGE DES RESULTATS===========
-# ==========================================
 
-# ***********************************************
-#                    QUESTION
-# ***********************************************
-#
-# 4) Afficher le temps d'execution
-#
-# ***********************************************
+# Temps d'exécution
 print(f"\nTemps d'exécution total : {execution_time:.2f} secondes ({execution_time/60:.2f} minutes)")
 
-# ***********************************************
-#                    QUESTION
-# ***********************************************
-#
-# 5) Afficher la courbe de  perte par époque (loss over epochs)
-#
-# ***********************************************
 
+# Courbe de perte par époque
 plt.figure(figsize=(10, 6))
 plt.plot(autoencoder.history['loss'], label='Training Loss', color='blue')
 plt.plot(autoencoder.history['val_loss'], label='Validation Loss', color='orange')
